@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ride Log Viewer</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+/* layout: header, summary strip, map beside graphs (stacked on phone) */
+:root{color-scheme:light;--bg:#f2f4f5;--panel:#fcfcfb;--ink:#12181c;--mute:#5b676e;--line:#d9dfe2;--s1:#2a78d6;--s2:#eb6834;--lo:#b7d3f6;--hi:#0d366b;--neg:#2a78d6;--mid:#b8b7b2;--pos:#e34948;
+--body:system-ui,-apple-system,sans-serif;--num:ui-monospace,SFMono-Regular,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101416;--panel:#1a1a19;--ink:#eef2f3;--mute:#9aa6ac;--line:#323739;--s1:#3987e5;--s2:#d95926;--lo:#184f95;--hi:#cde2fb;--neg:#3987e5;--mid:#62615e;--pos:#e66767;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101416;--panel:#1a1a19;--ink:#eef2f3;--mute:#9aa6ac;--line:#323739;--s1:#3987e5;--s2:#d95926;--lo:#184f95;--hi:#cde2fb;--neg:#3987e5;--mid:#62615e;--pos:#e66767;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+#ride,#gallery{display:flex;flex-direction:column;gap:14px;min-width:0}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.card{display:flex;flex-direction:column;gap:4px;text-align:left;padding:10px}.card canvas{height:110px}.card b{font-size:17px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 var(--body);padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:1100px;margin:auto;display:flex;flex-direction:column;gap:14px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+h1{font-size:22px;margin:0}h2{font-size:13px;margin:0;font-weight:600}
+.mute{color:var(--mute);font-size:13px}
+button,select,.btn{font:inherit;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer}
+.btn{background:var(--ink);color:var(--bg);display:inline-flex;align-items:center}
+.btn:focus-within,button:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+.btn input{position:absolute;opacity:0;width:1px;height:1px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0}
+#sum{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);padding:1px;border-radius:10px;overflow:hidden}
+#sum div{background:var(--panel);padding:8px 10px}#sum b{display:block;font:600 19px var(--num)}#sum span{font-size:12px;color:var(--mute)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:14px;align-items:start}
+.left{position:sticky;top:env(safe-area-inset-top,0px);display:flex;flex-direction:column;gap:10px;min-width:0}
+canvas{display:block;width:100%;touch-action:pan-y}
+#map{height:360px;touch-action:none}
+#now{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 10px;font:14px var(--num);font-variant-numeric:tabular-nums}
+#now span{display:block;font:12px var(--body);color:var(--mute)}
+#key{display:flex;gap:8px;align-items:center;font:12px var(--num)}#key i{flex:1;height:8px;border-radius:4px}
+.g{display:flex;flex-direction:column;gap:10px;min-width:0}.g canvas{height:130px}
+.sw{display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px 0 10px}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}.left{position:static}#sum{grid-template-columns:repeat(2,1fr)}#map{height:300px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1>Ride Log Viewer</h1><div class="mute" id="name"></div></div>
+<div class="row"><button id="back" hidden>All rides</button><label class="btn" id="folderBtn">Choose ride folder<input type="file" id="folder" webkitdirectory></label><label class="btn">Choose ride files<input type="file" id="files" accept=".csv,text/csv" multiple></label></div></header>
+<div id="msg" class="mute" role="status"></div>
+<div id="gallery"></div>
+<div id="ride" hidden>
+<div id="sum"></div>
+<div class="cols">
+<div class="left">
+ <div class="panel">
+  <div class="row" style="justify-content:space-between"><h2>Route</h2><label class="mute">Colour by <select id="by"></select></label></div>
+  <canvas id="map" aria-label="Route map"></canvas><div id="key"></div>
+ </div>
+ <div class="panel"><div id="now"></div>
+  <input type="range" id="scrub" min="0" value="0" style="width:100%;min-height:32px" aria-label="Position in ride"></div>
+</div>
+<div class="g">
+ <div class="row"><button id="zin">Zoom in</button><button id="zout">Zoom out</button><button id="zall">Whole ride</button><span class="mute">Drag a graph to move the marker.</span></div>
+ <div id="graphs" class="g"></div>
+</div>
+</div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const M={speed_kmh:["Speed","km/h"],lean_deg:["Lean (− left, + right)","°"],accel_g:["Acceleration / braking","g"],corner_g:["Cornering","g"],throttle_pct:["Throttle","%"],brake_front_pct:["Front brake","%"],brake_rear_pct:["Rear brake","%"],gear:["Gear",""]};
+const signed=["lean_deg","accel_g","corner_g"];
+let D=[],cur=0,view=[0,1],charts=[];
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function parse(text){
+  const L=text.trim().split(/\r?\n/),H=L.shift().split(",").map(s=>s.trim());
+  const miss=["elapsed_s","lat","lon"].filter(k=>!H.includes(k));
+  if(miss.length)throw Error("This file has no column named "+miss.join(", ")+". Pick a ride CSV from the logger.");
+  let bad=0;const out=[];
+  for(const l of L){const c=l.split(","),r={};
+    H.forEach((h,i)=>r[h]=h==="time_utc"?c[i]:(c[i]===undefined||c[i].trim()===""?NaN:Number(c[i])));
+    if(c.length!==H.length||!isFinite(r.elapsed_s)){bad++;continue}
+    r.ok=r.gps_fix!==0&&isFinite(r.lat)&&isFinite(r.lon);out.push(r)}
+  if(out.length<2)throw Error("No readable rows in this file.");
+  return {out,bad};
+}
+function load(text,name){
+  let p;try{p=parse(text)}catch(e){$("msg").textContent=e.message;return}
+  D=p.out;cur=0;view=[0,D.length-1];$("scrub").max=D.length-1;$("name").textContent=name;
+  const noFix=D.filter(r=>!r.ok).length;
+  $("msg").textContent=[p.bad?p.bad+" damaged rows skipped.":"",noFix?noFix+" rows had no GPS fix and are left off the map.":""].join(" ");
+  const keys=Object.keys(M).filter(k=>D.some(r=>isFinite(r[k])));
+  $("by").innerHTML=keys.filter(k=>k!=="gear").map(k=>`<option value="${k}">${M[k][0].split(" (")[0]}</option>`).join("");
+  summary();build(keys);draw();
+}
+const vals=k=>D.map(r=>r[k]).filter(isFinite);
+const max=a=>a.reduce((m,v)=>Math.max(m,v),0);
+function distance(){
+  let dist=0,prev=null;const R=Math.PI/180;
+  for(const r of D){if(!r.ok){continue}if(prev){const dx=(r.lon-prev.lon)*R*Math.cos(r.lat*R),dy=(r.lat-prev.lat)*R,d=6371000*Math.hypot(dx,dy);if(d>1){dist+=d;prev=r}}else prev=r}
+  return dist;
+}
+function summary(){
+  const dist=distance(),s=Math.round(D.at(-1).elapsed_s-D[0].elapsed_s),f=(a,d=0,u="")=>a.length?max(a).toFixed(d)+u:"–";
+  const lean=vals("lean_deg"),g=vals("accel_g");
+  $("sum").innerHTML=[["Duration",Math.floor(s/60)+":"+String(s%60).padStart(2,"0")],["Distance",(dist/1000).toFixed(2)+" km"],["Top speed",f(vals("speed_kmh"),0," km/h")],["Hardest braking",f(g.map(v=>-v),2," g")],
+  ["Max lean left",f(lean.map(v=>-v),0,"°")],["Max lean right",f(lean,0,"°")],["Max cornering",f(vals("corner_g").map(Math.abs),2," g")],["Max front brake",f(vals("brake_front_pct"),0,"%")]]
+  .map(([a,b])=>`<div><span>${a}</span><b>${b}</b></div>`).join("");
+}
+function range(k){let a=Infinity,b=-Infinity;for(const r of D){const v=r[k];if(isFinite(v)){a=Math.min(a,v);b=Math.max(b,v)}}
+  if(signed.includes(k)){const m=Math.max(-a,b)||1;return[-m,m]}return[0,b||1]}
+function fit(c){const d=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*d;c.height=h*d;const x=c.getContext("2d");x.setTransform(d,0,0,d,0,0);return[x,w,h]}
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const mix=(a,b,t)=>"rgb("+hex(a).map((v,i)=>Math.round(v+(hex(b)[i]-v)*t))+")";
+let pts=[];
+function drawMap(){
+  const [x,w,h]=fit($("map")),good=D.filter(r=>r.ok);pts=[];
+  if(!good.length){x.fillStyle=css("--mute");x.fillText("No GPS positions in this file",10,20);return}
+  const k=Math.cos(good[0].lat*Math.PI/180);let a=Infinity,b=-a,c=a,d=-a;
+  for(const r of good){const X=r.lon*k;a=Math.min(a,X);b=Math.max(b,X);c=Math.min(c,r.lat);d=Math.max(d,r.lat)}
+  const sc=Math.min((w-30)/(b-a||1e-6),(h-40)/(d-c||1e-6));
+  pts=D.map(r=>r.ok?[w/2+(r.lon*k-(a+b)/2)*sc,h/2-(r.lat-(c+d)/2)*sc]:null);
+  const key=$("by").value||"speed_kmh",[lo,hi]=range(key),sg=signed.includes(key);
+  const col=v=>!isFinite(v)?css("--mid"):sg?(v<0?mix(css("--mid"),css("--neg"),Math.min(1,v/lo)):mix(css("--mid"),css("--pos"),Math.min(1,v/hi))):mix(css("--lo"),css("--hi"),v/hi);
+  x.lineWidth=4;x.lineCap="round";
+  for(let i=1;i<D.length;i++){if(!pts[i]||!pts[i-1])continue;x.strokeStyle=col(D[i][key]);x.beginPath();x.moveTo(...pts[i-1]);x.lineTo(...pts[i]);x.stroke()}
+  // scale bar
+  const m=sc/111320,step=[50,100,200,500,1000,2000,5000,20000].find(s=>s*m>50)||50000;
+  x.fillStyle=x.strokeStyle=css("--mute");x.lineWidth=2;x.beginPath();x.moveTo(8,h-8);x.lineTo(8+step*m,h-8);x.stroke();x.font="11px sans-serif";x.fillText(step<1000?step+" m":step/1000+" km",8,h-13);x.fillText("N ↑",w-28,14);
+  if(pts[cur]){x.beginPath();x.arc(...pts[cur],7,0,7);x.fillStyle=css("--ink");x.fill();x.strokeStyle=css("--panel");x.lineWidth=2;x.stroke()}
+  const u=M[key][1];
+  $("key").innerHTML=`<span>${lo.toFixed(sg&&u==="g"?1:0)}${u}</span><i style="background:linear-gradient(90deg,${sg?"var(--neg),var(--mid),var(--pos)":"var(--lo),var(--hi)"})"></i><span>${hi.toFixed(u==="g"?1:0)}${u}</span>`;
+}
+function build(keys){
+  const groups=[];for(const k of keys){if(k==="brake_rear_pct"&&keys.includes("brake_front_pct"))continue;groups.push(k==="brake_front_pct"&&keys.includes("brake_rear_pct")?[k,"brake_rear_pct"]:[k])}
+  $("graphs").innerHTML="";charts=groups.map(g=>{const d=document.createElement("div");d.className="panel";
+    d.innerHTML=g.length>1?`<h2>Brakes (%)<i class="sw" style="background:var(--s1)"></i>Front<i class="sw" style="background:var(--s2)"></i>Rear</h2>`:`<h2>${M[g[0]][0]}${M[g[0]][1]?" ("+M[g[0]][1]+")":""}</h2>`;
+    const c=document.createElement("canvas");d.append(c);$("graphs").append(d);
+    const at=e=>{const r=c.getBoundingClientRect(),f=Math.max(0,Math.min(1,(e.clientX-r.left-36)/(r.width-42)));
+      const t=D[view[0]].elapsed_s+f*(D[view[1]].elapsed_s-D[view[0]].elapsed_s);let i=view[0];while(i<view[1]&&D[i].elapsed_s<t)i++;set(i)};
+    c.onpointerdown=at;c.onpointermove=e=>{if(e.pointerType==="mouse"||e.buttons)at(e)};
+    return{c,g}});
+}
+function drawChart({c,g}){
+  const [x,w,h]=fit(c),[lo,hi]=range(g.length>1?(max(vals(g[0]))>=max(vals(g[1]))?g[0]:g[1]):g[0]);
+  const [i0,i1]=view,t0=D[i0].elapsed_s,t1=D[i1].elapsed_s;
+  const X=t=>36+(t-t0)/(t1-t0||1)*(w-42),Y=v=>h-18-(v-lo)/(hi-lo||1)*(h-26);
+  x.font="11px sans-serif";x.fillStyle=css("--mute");x.strokeStyle=css("--line");x.lineWidth=1;
+  for(const v of signed.includes(g[0])?[lo,0,hi]:[lo,hi]){x.beginPath();x.moveTo(36,Y(v));x.lineTo(w-6,Y(v));x.stroke();x.fillText(Math.abs(hi)<5&&g[0]!=="gear"?v.toFixed(1):Math.round(v),2,Y(v)+4)}
+  const mm=t=>Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
+  x.fillText(mm(t0),36,h-4);x.textAlign="right";x.fillText(mm(t1),w-6,h-4);x.textAlign="left";
+  g.forEach((k,n)=>{x.strokeStyle=css(n?"--s2":"--s1");x.lineWidth=2;x.lineJoin="round";x.beginPath();let pen=false;
+    for(let i=i0;i<=i1;i++){const v=D[i][k];if(!isFinite(v)){pen=false;continue}x[pen?"lineTo":"moveTo"](X(D[i].elapsed_s),Y(v));pen=true}x.stroke()});
+  if(cur>=i0&&cur<=i1){const px=X(D[cur].elapsed_s);x.strokeStyle=css("--ink");x.lineWidth=1;x.beginPath();x.moveTo(px,4);x.lineTo(px,h-18);x.stroke()}
+}
+function readout(){const r=D[cur],f=(k,u,d=0)=>isFinite(r[k])?r[k].toFixed(d)+u:"–",t=r.elapsed_s;
+  $("now").innerHTML=[["Time",Math.floor(t/60)+":"+(t%60).toFixed(1).padStart(4,"0")],["Speed",f("speed_kmh"," km/h")],["Lean",isFinite(r.lean_deg)?Math.abs(r.lean_deg).toFixed(0)+"° "+(r.lean_deg<-.5?"L":r.lean_deg>.5?"R":""):"–"],["Gear",f("gear","")],["Throttle",f("throttle_pct","%")],["Brake F / R",f("brake_front_pct","")+" / "+f("brake_rear_pct","%")],["Accel/brake",f("accel_g"," g",2)],["Cornering",f("corner_g"," g",2)],["GPS",r.ok?"fix":"no fix"]]
+  .map(([a,b])=>`<div><span>${a}</span>${b}</div>`).join("");$("scrub").value=cur}
+function draw(){if(!D.length)return;drawMap();charts.forEach(drawChart);readout()}
+function set(i){cur=Math.max(0,Math.min(D.length-1,i));if(cur<view[0]||cur>view[1]){const n=view[1]-view[0];view[0]=Math.max(0,Math.min(D.length-1-n,cur-(n>>1)));view[1]=view[0]+n}draw()}
+function zoom(f){const N=D.length-1,n=Math.max(50,Math.min(N,Math.round((view[1]-view[0])*f))),m=Math.min(n,N),a=Math.max(0,Math.min(N-m,cur-(m>>1)));view=[a,a+m];draw()}
+$("zin").onclick=()=>zoom(.5);$("zout").onclick=()=>zoom(2);$("zall").onclick=()=>{view=[0,D.length-1];draw()};
+$("scrub").oninput=e=>set(+e.target.value);$("by").onchange=draw;
+const mapAt=e=>{const r=$("map").getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;let best=-1,bd=900;
+  // nearest in time among points under the finger, so laps do not jump around
+  pts.forEach((p,i)=>{if(!p)return;const d=(p[0]-px)**2+(p[1]-py)**2+Math.abs(i-cur)/D.length*60;if(d<bd){bd=d;best=i}});if(best>=0)set(best)};
+$("map").onpointerdown=mapAt;$("map").onpointermove=e=>{if(e.buttons)mapAt(e)};
+// Ride files must be named like RIDE_2026-11-22_1015.csv
+const NAME=/^RIDE_(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})\.csv$/i;
+let rides=[];
+const day=m=>new Date(+m[1],m[2]-1,+m[3]).toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+async function pick(e){
+  const all=[...e.target.files],found=all.filter(f=>NAME.test(f.name));e.target.value="";
+  if(!found.length){$("msg").textContent="No ride files found. Names must look like RIDE_2026-11-22_1015.csv.";return}
+  show(false);rides=[];$("gallery").innerHTML="";$("msg").textContent="Reading "+found.length+" files…";
+  let failed=0;
+  for(const file of found.sort((a,b)=>b.name.localeCompare(a.name))){
+    try{
+      D=parse(await file.text()).out;
+      const s=Math.round(D.at(-1).elapsed_s-D[0].elapsed_s),step=Math.ceil(D.length/300);
+      rides.push({file,m:file.name.match(NAME),mins:Math.round(s/60),km:distance()/1000,top:max(vals("speed_kmh")),lean:max(vals("lean_deg").map(Math.abs)),path:D.filter((r,i)=>r.ok&&i%step===0)});
+    }catch{failed++}
+  }
+  D=[];$("msg").textContent=failed?failed+" files could not be read.":"";
+  gallery();
+}
+function gallery(){
+  const G=$("gallery");G.innerHTML="";let last="",box;
+  for(const r of rides){
+    const d=day(r.m);
+    if(d!==last){last=d;const h=document.createElement("h2");h.textContent=d;box=document.createElement("div");box.className="cards";G.append(h,box)}
+    const b=document.createElement("button");b.className="card";
+    b.innerHTML=`<canvas></canvas><b>${r.m[4]}:${r.m[5]}</b><span>${r.mins} min · ${r.km.toFixed(1)} km</span><span class="mute">Top ${r.top.toFixed(0)} km/h · lean ${r.lean.toFixed(0)}°</span>`;
+    b.onclick=()=>open_(r);box.append(b);r.canvas=b.querySelector("canvas");thumb(r);
+  }
+}
+function thumb(r){
+  const [x,w,h]=fit(r.canvas),p=r.path;if(!p.length)return;
+  const k=Math.cos(p[0].lat*Math.PI/180),X=p.map(q=>q.lon*k),Y=p.map(q=>q.lat);
+  const a=Math.min(...X),b=Math.max(...X),c=Math.min(...Y),d=Math.max(...Y),s=Math.min((w-10)/(b-a||1e-6),(h-10)/(d-c||1e-6));
+  x.strokeStyle=css("--s1");x.lineWidth=2;x.beginPath();
+  p.forEach((q,i)=>x[i?"lineTo":"moveTo"](w/2+(X[i]-(a+b)/2)*s,h/2-(Y[i]-(c+d)/2)*s));x.stroke();
+}
+function show(ride){$("ride").hidden=!ride;$("gallery").hidden=ride;$("back").hidden=!ride;if(!ride){$("name").textContent="";$("msg").textContent=""}}
+async function open_(r){
+  const text=await r.file.text();show(true);
+  load(text,day(r.m)+", "+r.m[4]+":"+r.m[5]);scrollTo(0,0);
+}
+$("folder").onchange=$("files").onchange=pick;
+$("back").onclick=()=>{D=[];show(false);rides.forEach(thumb)};
+// iPhone and iPad: pick files, since folder picking is unreliable there
+if(/iPhone|iPad/.test(navigator.userAgent))$("folderBtn").hidden=true;
+$("msg").textContent="Choose your rides to see them here. They are read on this device and not uploaded.";
+addEventListener("resize",()=>{draw();if(!$("gallery").hidden)rides.forEach(thumb)});matchMedia("(prefers-color-scheme: dark)").addEventListener("change",draw);
+new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+</script>
+</body>
+</html>
