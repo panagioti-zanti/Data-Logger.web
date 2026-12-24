@@ -186,6 +186,11 @@ th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--gri
 th { position: sticky; top: 0; background: var(--surface); color: var(--ink2); font-weight: 600; }
 th:first-child, td:first-child { text-align: left; }
 
+.start-flag { filter: drop-shadow(0 1px 3px rgba(0,0,0,0.45)); }
+#logger { margin-top: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+#logger h2 { font-size: 15px; margin-bottom: 8px; }
+#logger .list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 190px; overflow: auto; }
+
 .drop {
   position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center;
   background: rgba(37, 125, 224, 0.18); backdrop-filter: blur(2px); font-size: 22px; font-weight: 650; pointer-events: none;
@@ -222,9 +227,11 @@ th:first-child, td:first-child { text-align: left; }
 </header>
 
 <main>
+  <section id="logger" hidden aria-label="Rides on the logger"><h2>On the logger (tap to load)</h2><div class="list"></div></section>
+
   <section id="empty" class="empty">
     <h2>Open a ride</h2>
-    <p>Choose the <b>ride_….csv</b> files from the logger's SD card, or pick the whole SD card folder, or drag them onto this page.</p>
+    <p>Choose the <b>MDT_….csv</b> files from the logger's SD card, or pick the whole SD card folder, or drag them onto this page.</p>
     <p>Everything stays on your device: nothing is uploaded.</p>
     <button class="btn primary" id="openFiles2" type="button">Open ride files</button>
   </section>
@@ -376,10 +383,11 @@ function parseRide(text, name, lastModified) {
   KEYS.forEach(k => { r[k] = r[k].slice(0, n); });
 
   // start time comes from the file name (it is already local time)
-  const m = /ride_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/i.exec(name);
-  r.start = m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+  const m = /(?:ride|MDT)_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/i.exec(name);
+  r.start = m && +m[1] > 2000 ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
   const tm = /ride_test_(\d+)/i.exec(name);
-  r.title = r.start ? `${fmtDay(r.start)} · ${fmtClock(r.start)}` : tm ? `Test ride ${+tm[1]}` : name;
+  const seq = /^MDT_\d{8}_\d{6}_(\d{3})/i.exec(name);
+  r.title = r.start ? `${fmtDay(r.start)} · ${fmtClock(r.start)}` : tm ? `Test ride ${+tm[1]}` : seq ? `Ride ${seq[1]} (no time)` : name;
   r.lastModified = lastModified || 0;
   r.key = name;
 
@@ -568,12 +576,21 @@ function buildRoute(info) {
     a = Math.min(a, r.lat[i]); b = Math.max(b, r.lat[i]); c = Math.min(c, r.lng[i]); d = Math.max(d, r.lng[i]);
   }
   model.bounds = a <= b ? [a, b, c, d] : null;
+  const f = r.valid.length ? r.valid[0] : -1;            // first GPS position of the whole ride
+  model.start = f >= 0 ? [r.lat[f], r.lng[f]] : null;
   return model;
 }
 
 /* ------------------------------------------------------------------ *
  *  Map: Leaflet when it loaded, otherwise a plain route canvas
  * ------------------------------------------------------------------ */
+// round checkered flag that marks where the ride started
+const FLAG_SVG = (() => {
+  let sq = '';
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if ((x + y) % 2) sq += `<rect x="${1 + x * 6}" y="${1 + y * 6}" width="6" height="6" fill="#111"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26"><clipPath id="fc"><circle cx="13" cy="13" r="11"/></clipPath><g clip-path="url(#fc)"><rect width="26" height="26" fill="#fff"/>${sq}</g><circle cx="13" cy="13" r="11.5" fill="none" stroke="#111" stroke-width="1.5"/></svg>`;
+})();
+
 class LeafletView {
   constructor(el, onMove) {
     this.map = L.map(el, { preferCanvas: true, zoomSnap: 0.25 });
@@ -604,6 +621,7 @@ class LeafletView {
     this.layers.clearLayers();
     model.casing.forEach(run => { if (run.length > 1) L.polyline(run, { color: '#ffffff', weight: 8, opacity: 0.9, lineJoin: 'round', renderer: this.renderer, interactive: false }).addTo(this.layers); });
     model.segs.forEach(s => L.polyline(s.pts, { color: s.color, weight: 4.5, opacity: s.alpha, lineJoin: 'round', lineCap: 'round', renderer: this.renderer, interactive: false }).addTo(this.layers));
+    if (model.start) L.marker(model.start, { icon: L.divIcon({ html: FLAG_SVG, className: 'start-flag', iconSize: [26, 26], iconAnchor: [13, 13] }), interactive: false, keyboard: false }).addTo(this.layers);
     if (refit && model.bounds) this.fit(model.bounds);
     if (this.pos) this.setCursor(this.pos[0], this.pos[1]);
   }
@@ -668,6 +686,18 @@ class CanvasView {
     ctx.lineWidth = 4.5;
     this.model.segs.forEach(s => { ctx.strokeStyle = s.color; ctx.globalAlpha = s.alpha; path(s.pts); });
     ctx.globalAlpha = 1;
+    if (this.model.start) this.paintFlag(ctx, this.project(this.model.start[0], this.model.start[1]));
+  }
+  paintFlag(ctx, q) {
+    ctx.save();
+    ctx.beginPath(); ctx.arc(q.x, q.y, 11, 0, 7); ctx.clip();
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+      ctx.fillStyle = (x + y) % 2 ? '#111111' : '#ffffff';
+      ctx.fillRect(q.x - 12 + x * 6, q.y - 12 + y * 6, 6, 6);
+    }
+    ctx.restore();
+    ctx.beginPath(); ctx.arc(q.x, q.y, 11.5, 0, 7);
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#111111'; ctx.stroke();
   }
   setCursor(lat, lng) { this.pos = fin(lat) ? [lat, lng] : null; this.paintCursor(); }
   paintCursor() {
@@ -676,6 +706,8 @@ class CanvasView {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
     if (!this.pos) return;
+    const st = this.model && this.model.start;
+    if (st && st[0] === this.pos[0] && st[1] === this.pos[1]) return;   // keep the start flag visible
     const q = this.project(this.pos[0], this.pos[1]);
     ctx.beginPath(); ctx.arc(q.x, q.y, 7, 0, 7);
     ctx.fillStyle = '#191919'; ctx.fill();
@@ -1111,8 +1143,8 @@ function openRide(r) {
 
 async function addFiles(fileList, fromFolder) {
   let files = [...fileList].filter(f => /\.csv$/i.test(f.name));
-  if (fromFolder) files = files.filter(f => /^ride_/i.test(f.name));
-  if (!files.length) { toast(fromFolder ? 'No ride_….csv files found in that folder.' : 'Please choose .csv ride files.'); return; }
+  if (fromFolder) files = files.filter(f => /^(ride|MDT)_/i.test(f.name));
+  if (!files.length) { toast(fromFolder ? 'No MDT_….csv or ride_….csv files found in that folder.' : 'Please choose .csv ride files.'); return; }
   toast(`Reading ${files.length} file${files.length > 1 ? 's' : ''}…`, 60000);
   const errors = [];
   let added = null;
@@ -1197,6 +1229,41 @@ window.addEventListener('resize', () => {
   clearTimeout(rz);
   rz = setTimeout(() => { if (state.current) { if (mapView) mapView.resize(); charts.forEach(c => c.draw()); paintCursor(); } }, 120);
 });
+
+/* When the logger itself serves this page, list the rides on its SD card */
+async function loadLoggerList() {
+  if (!/^https?:$/.test(location.protocol)) return;
+  let files;
+  try {
+    const res = await fetch('rides', { cache: 'no-store' });
+    if (!res.ok) return;
+    files = await res.json();
+  } catch (e) { return; }                       // not served by the logger
+  if (!Array.isArray(files) || !files.length) return;
+  const stamp = n => n.replace(/^(MDT|ride)_/i, '');
+  files.sort((a, b) => stamp(b.name).localeCompare(stamp(a.name)));
+  const list = $('#logger .list');
+  files.forEach(f => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn';
+    b.textContent = `${f.name} (${Math.max(1, Math.round(f.size / 1024))} kB)`;
+    b.onclick = () => loadFromLogger(f.name, b);
+    list.append(b);
+  });
+  $('#logger').hidden = false;
+}
+
+async function loadFromLogger(name, button) {
+  button.disabled = true;
+  toast(`Downloading ${name}…`, 600000);
+  try {
+    const res = await fetch('get?f=' + encodeURIComponent(name), { cache: 'no-store' });
+    if (!res.ok) throw new Error(await res.text());
+    await addFiles([new File([await res.text()], name)], false);
+  } catch (e) { toast(`${name}: ${e.message}`, 9000); }
+  button.disabled = false;
+}
+loadLoggerList();
 
 // handy for testing from the console
 window.__viewer = { state, parseRide, openRide, addRide: r => { state.rides.push(r); } };
